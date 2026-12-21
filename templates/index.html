@@ -3,43 +3,93 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CODA X</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header>
-<button id="menuBtn">☰</button>
-<strong>CODA X</strong>
+  <button id="menuBtn" aria-label="Open menu">☰</button>
+  <strong>CODA <span>X</span></strong>
+  <div class="headerRight">CODE WORKSPACE</div>
 </header>
 
-<aside id="sidebar" class="sidebar">
-<div id="navigation">
-<button class="nav" onclick="dashboard()">⌂ Dashboard</button>
-<div id="folderNav"></div>
-<div id="fileNav"></div>
-</div>
+<div id="shade"></div>
+<aside id="sidebar">
+  <div class="sideHeading">WORKSPACE</div>
+  <button class="navItem" id="dashboardNav">⌂ <span>Dashboard</span></button>
+  <div class="sideHeading">FOLDERS</div>
+  <div id="folderNav"></div>
+  <div class="sideHeading">FILES</div>
+  <div id="fileNav"></div>
 </aside>
 
 <main id="main">
-<section id="dashboard">
-<h1>What would you like to create?</h1>
-<div class="actions">
-<button onclick="showFolderForm()">＋ Create Folder</button>
-<button onclick="showFileForm()">＋ Create File</button>
-</div>
-<div id="createArea"></div>
-</section>
+  <section id="dashboard" class="page">
+    <div class="welcome">
+      <div class="eyebrow">YOUR WORKSPACE</div>
+      <h1>Build something.</h1>
+      <p>Create folders and files. Keep your projects organised.</p>
+    </div>
+    <div class="createGrid">
+      <button class="createCard" id="createFolderBtn">
+        <span class="bigIcon">＋</span>
+        <b>Create Folder</b>
+        <small>Organise files in a folder</small>
+      </button>
+      <button class="createCard" id="createFileBtn">
+        <span class="bigIcon">＋</span>
+        <b>Create File</b>
+        <small>Start writing code</small>
+      </button>
+    </div>
+    <div id="dashboardForm"></div>
+  </section>
 
-<section id="workspace" hidden>
-<button onclick="dashboard()">← Back</button>
-<h2 id="workspaceTitle"></h2>
-<button id="addFileBtn" onclick="showFileForm()">＋ Add File</button>
-<div id="fileList"></div>
-<div id="editorArea"></div>
-</section>
+  <section id="folderPage" class="page" hidden>
+    <button class="backBtn" id="backDashboard">← Dashboard</button>
+    <div class="pageTop">
+      <div><div class="eyebrow">FOLDER</div><h1 id="folderTitle"></h1></div>
+      <button id="addFileBtn" class="primaryBtn">＋ Add File</button>
+    </div>
+    <div id="folderForm"></div>
+    <div id="folderFiles"></div>
+    <div id="folderRunArea"></div>
+  </section>
+
+  <section id="filePage" class="page" hidden>
+    <button class="backBtn" id="backFromFile">← Back</button>
+    <div class="eyebrow">CODE FILE</div>
+    <input id="editorName" class="nameInput" placeholder="File name">
+    <div class="editorToolbar">
+      <span id="editorLanguage">Choose a language when you run</span>
+      <span id="saveStatus">Not saved</span>
+    </div>
+    <textarea id="editorCode" spellcheck="false"
+      autocapitalize="off" autocomplete="off"
+      placeholder="Write your code here..."></textarea>
+    <div class="editorActions">
+      <button id="saveBtn">Save</button>
+      <button id="runBtn" class="primaryBtn">Run</button>
+    </div>
+    <div id="runOutput" class="output" hidden></div>
+  </section>
 </main>
 
+<div id="languageModal" class="modal" hidden>
+  <div class="modalCard">
+    <button class="modalClose" id="closeLanguage">×</button>
+    <div class="eyebrow">EXECUTION</div>
+    <h2>Choose your language</h2>
+    <div class="languageChoices">
+      <button data-language="python"><b>PY</b><span>Python</span></button>
+      <button data-language="javascript"><b>JS</b><span>JavaScript</span></button>
+    </div>
+    <div id="mainFileChoice"></div>
+  </div>
+</div>
+
+<div id="toast" role="status"></div>
 <script src="/static/script.js"></script>
 </body>
 </html>
