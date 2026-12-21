@@ -1,474 +1,413 @@
 
-const $ = id => document.getElementById(id);
+const $ = (id) => document.getElementById(id);
 
 let folders = [];
 let files = [];
-let currentFolder = null;
 let currentFile = null;
-let toastTimer;
+let currentFolder = null;
 let runTarget = null;
 
-async function api(url, method = "GET", body = null) {
-  const options = { method, headers: {} };
+async function api(url, options = {}) {
+  const response = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...options
+  });
 
-  if (body !== null) {
-    options.headers["Content-Type"] = "application/json";
-    options.body = JSON.stringify(body);
-  }
+  const data = await response.json().catch(() => ({}));
 
-  const response = await fetch(url, options);
-  const data = await response.json();
-
-  if (!response.ok) {
-    throw new Error(data.error || "Something went wrong.");
+  if (!response.ok || data.error) {
+    throw new Error(data.error || data.message || "Request failed.");
   }
 
   return data;
 }
 
+function notify(message) {
+  const toast = $("toast");
+  if (!toast) return;
+
+  toast.textContent = message;
+  toast.classList.add("show");
+
+  clearTimeout(notify.timer);
+  notify.timer = setTimeout(() => {
+    toast.classList.remove("show");
+  }, 2800);
+}
+
 function escapeHTML(value) {
-  return String(value ?? "").replace(/[&<>"']/g, c => ({
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
     '"': "&quot;",
-    "'": "&#39;"
-  })[c]);
+    "'": "&#039;"
+  })[char]);
 }
 
-function notify(message) {
-  $("toast").textContent = message;
-  $("toast").classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(
-    () => $("toast").classList.remove("show"),
-    2600
-  );
-}
+function showPage(page) {
+  ["dashboard", "folderPage", "filePage"].forEach(id => {
+    $(id).hidden = id !== page;
+  });
 
-function animatePage(element) {
-  element.classList.remove("burst");
-  void element.offsetWidth;
-  element.classList.add("burst");
-}
-
-function closeSidebar() {
-  $("sidebar").classList.remove("open");
-  $("shade").classList.remove("show");
-}
-
-function toggleSidebar() {
-  $("sidebar").classList.toggle("open");
-  $("shade").classList.toggle("show");
+  if (page === "dashboard") {
+    currentFolder = null;
+    currentFile = null;
+  }
 }
 
 function closeLanguageModal() {
   $("languageModal").hidden = true;
   runTarget = null;
-  $("mainFileChoice").innerHTML = "";
+
+  if ($("mainFileChoice")) {
+    $("mainFileChoice").innerHTML = "";
+  }
+}
+
+function openLanguageModal(type, id) {
+  runTarget = { type, id };
+  $("languageModal").hidden = false;
 }
 
 async function refresh() {
   const data = await api("/api/data");
-  folders = data.folders;
-  files = data.files;
-  renderSidebar();
 
-  if (currentFolder !== null) {
-    renderFolderFiles();
-  }
+  folders = data.folders || [];
+  files = data.files || [];
+
+  renderNavigation();
+  renderDashboardFiles();
 }
 
-function renderSidebar() {
+function renderNavigation() {
   $("folderNav").innerHTML = folders.map(folder => `
-    <button class="sideItem" onclick="openFolder(${folder.id})">
-      📁 ${escapeHTML(folder.name)}
-      <small>Folder</small>
+    <button class="navItem folderNavItem"
+      data-folder="${folder.id}">
+      📁 <span>${escapeHTML(folder.name)}</span>
     </button>
   `).join("");
 
-  const rootFiles = files.filter(file => file.folder_id === null);
+  $("fileNav").innerHTML = files
+    .filter(file => !file.folder_id)
+    .map(file => `
+      <button class="navItem fileNavItem"
+        data-file="${file.id}">
+        📄 <span>${escapeHTML(file.name)}</span>
+      </button>
+    `).join("");
 
-  $("fileNav").innerHTML = rootFiles.map(file => `
-    <button class="sideItem" onclick="openFile(${file.id})">
-      <span class="fileIcon">▤</span>${escapeHTML(file.name)}
-    </button>
-  `).join("");
-}
-
-function showPage(pageId) {
-  ["dashboard", "folderPage", "filePage"].forEach(id => {
-    $(id).hidden = id !== pageId;
+  document.querySelectorAll("[data-folder]").forEach(button => {
+    button.onclick = () => openFolder(button.dataset.folder);
   });
 
-  animatePage($(pageId));
+  document.querySelectorAll("[data-file]").forEach(button => {
+    button.onclick = () => openFile(button.dataset.file);
+  });
 }
 
-function goDashboard() {
-  currentFolder = null;
-  currentFile = null;
+function renderDashboardFiles() {
+  const rootFiles = files.filter(file => !file.folder_id);
 
-  closeLanguageModal();
+  $("dashboardForm").innerHTML = rootFiles.length
+    ? `<div class="fileList">
+        ${rootFiles.map(file => `
+          <button class="fileCard" data-open-file="${file.id}">
+            📄 ${escapeHTML(file.name)}
+          </button>
+        `).join("")}
+      </div>`
+    : "";
 
-  $("dashboardForm").innerHTML = "";
-  $("folderForm").innerHTML = "";
-  $("editorCode").value = "";
-  $("runOutput").hidden = true;
-
-  showPage("dashboard");
-  closeSidebar();
-
-  refresh().catch(e => notify(e.message));
+  document.querySelectorAll("[data-open-file]").forEach(button => {
+    button.onclick = () => openFile(button.dataset.openFile);
+  });
 }
 
-function showFolderForm() {
+function createFolderForm() {
   $("dashboardForm").innerHTML = `
-    <div class="panel">
+    <div class="formCard">
       <h3>Create Folder</h3>
-      <input id="newFolderName" placeholder="Enter folder name" maxlength="100">
-      <button class="primaryBtn" id="saveFolderBtn">Save</button>
-    </div>`;
+      <input id="newFolderName" placeholder="Folder name">
+      <div class="formActions">
+        <button id="saveFolder">Save</button>
+        <button id="cancelFolder">Cancel</button>
+      </div>
+    </div>
+  `;
 
-  $("saveFolderBtn").onclick = saveFolder;
-  $("newFolderName").focus();
+  $("saveFolder").onclick = saveFolder;
+  $("cancelFolder").onclick = renderDashboardFiles;
 }
 
 async function saveFolder() {
+  const name = $("newFolderName").value.trim();
+
+  if (!name) return notify("Enter a folder name.");
+
   try {
-    await api("/api/folder", "POST", {
-      name: $("newFolderName").value
+    await api("/api/folder", {
+      method: "POST",
+      body: JSON.stringify({ name })
     });
 
-    $("dashboardForm").innerHTML = "";
     await refresh();
-    notify("Folder saved.");
-  } catch (e) {
-    notify(e.message);
+    notify("Folder created.");
+  } catch (error) {
+    notify(error.message);
   }
 }
 
-function showRootFileForm() {
-  $("dashboardForm").innerHTML = `
-    <div class="panel">
+function createFileForm(folderId = null) {
+  const target = folderId ? $("folderForm") : $("dashboardForm");
+
+  target.innerHTML = `
+    <div class="formCard">
       <h3>Create File</h3>
-      <input id="newFileName" placeholder="Enter file name (example: main.py)" maxlength="100">
-      <textarea id="newFileCode" placeholder="Enter your code (optional)"></textarea>
-      <button class="primaryBtn" id="saveNewFileBtn">Save</button>
-    </div>`;
+      <input id="newFileName" placeholder="File name">
+      <textarea id="newFileCode"
+        spellcheck="false"
+        placeholder="Write your code here..."></textarea>
+      <div class="formActions">
+        <button id="saveNewFile">Save</button>
+        <button id="cancelNewFile">Cancel</button>
+      </div>
+    </div>
+  `;
 
-  $("saveNewFileBtn").onclick = () => createFile(null);
-  $("newFileName").focus();
+  $("saveNewFile").onclick = () => saveNewFile(folderId);
+
+  $("cancelNewFile").onclick = () => {
+    target.innerHTML = "";
+  };
 }
 
-function showFolderFileForm() {
-  $("folderForm").innerHTML = `
-    <div class="panel">
-      <h3>Add File</h3>
-      <input id="newFileName" placeholder="Enter file name (example: main.py)" maxlength="100">
-      <textarea id="newFileCode" placeholder="Enter your code (optional)"></textarea>
-      <button class="primaryBtn" id="saveNewFileBtn">Save</button>
-    </div>`;
+async function saveNewFile(folderId) {
+  const name = $("newFileName").value.trim();
+  const code = $("newFileCode").value;
 
-  $("saveNewFileBtn").onclick = () => createFile(currentFolder);
-  $("newFileName").focus();
-}
+  if (!name) return notify("Enter a file name.");
 
-async function createFile(folderId) {
   try {
-    const name = $("newFileName").value;
-    const code = $("newFileCode").value;
-
-    const result = await api("/api/file", "POST", {
-      name,
-      code,
-      folder_id: folderId
+    await api("/api/file", {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        code,
+        folder_id: folderId
+      })
     });
 
-    $("dashboardForm").innerHTML = "";
-    $("folderForm").innerHTML = "";
-
     await refresh();
-    notify("File saved.");
 
-    if (folderId === null) {
-      openFile(result.id);
+    if (folderId) {
+      await openFolder(folderId);
+    } else {
+      $("dashboardForm").innerHTML = "";
     }
-  } catch (e) {
-    notify(e.message);
+
+    notify("File saved.");
+  } catch (error) {
+    notify(error.message);
   }
 }
 
 async function openFolder(id) {
-  const folder = folders.find(x => x.id === id);
-  if (!folder) return notify("Folder not found.");
+  const folder = folders.find(item => String(item.id) === String(id));
+  if (!folder) return;
 
-  closeLanguageModal();
-
-  currentFolder = id;
+  currentFolder = folder.id;
   currentFile = null;
 
   $("folderTitle").textContent = folder.name;
   $("folderForm").innerHTML = "";
 
-  $("folderRunArea").innerHTML = `
-    <button class="primaryBtn" id="runFolderBtn">Run Folder</button>`;
+  const folderFiles = files.filter(file =>
+    String(file.folder_id) === String(folder.id)
+  );
 
-  $("runFolderBtn").onclick = () => chooseRunLanguage("folder", id);
-
-  showPage("folderPage");
-  closeSidebar();
-
-  await refresh();
-}
-
-function renderFolderFiles() {
-  const inside = files.filter(x => x.folder_id === currentFolder);
-
-  if (!inside.length) {
-    $("folderFiles").innerHTML = `
-      <div class="empty">No files yet. Tap Add File to create one.</div>`;
-    return;
-  }
-
-  $("folderFiles").innerHTML = inside.map(file => `
+  $("folderFiles").innerHTML = folderFiles.map(file => `
     <div class="fileCard">
-      <button class="fileOpen" onclick="openFile(${file.id})">
-        <strong>▤ ${escapeHTML(file.name)}</strong>
-        <small>Open code file</small>
+      <button data-edit-file="${file.id}">
+        📄 ${escapeHTML(file.name)}
       </button>
-
-      <div class="fileMenu">
-        <button class="fileMenuButton" onclick="toggleFileOptions(event,${file.id})">☰</button>
-
-        <div class="fileOptions" id="options-${file.id}" hidden>
-          <button onclick="openFile(${file.id})">Edit Code</button>
-          <button onclick="deleteFile(${file.id})">Delete File</button>
-        </div>
-      </div>
+      <button data-delete-file="${file.id}">⋮</button>
     </div>
   `).join("");
-}
 
-function toggleFileOptions(event, id) {
-  event.stopPropagation();
+  $("folderRunArea").innerHTML = `
+    <button id="runFolder" class="primaryBtn">Run Folder</button>
+  `;
 
-  const menu = $("options-" + id);
+  $("runFolder").onclick = () => {
+    if (!folderFiles.length) {
+      return notify("This folder has no files.");
+    }
 
-  document.querySelectorAll(".fileOptions").forEach(x => {
-    if (x !== menu) x.hidden = true;
+    openLanguageModal("folder", folder.id);
+  };
+
+  document.querySelectorAll("[data-edit-file]").forEach(button => {
+    button.onclick = () => openFile(button.dataset.editFile);
   });
 
-  menu.hidden = !menu.hidden;
+  document.querySelectorAll("[data-delete-file]").forEach(button => {
+    button.onclick = () => deleteFile(button.dataset.deleteFile);
+  });
+
+  showPage("folderPage");
 }
 
 async function openFile(id) {
   try {
-    const file = await api("/api/file/" + id);
+    const data = await api(`/api/file/${id}`);
+    const file = data.file || data;
 
-    closeLanguageModal();
+    currentFile = file.id;
+    currentFolder = file.folder_id || null;
 
-    currentFile = id;
-    currentFolder = file.folder_id;
-
-    $("editorName").value = file.name;
-    $("editorCode").value = file.code;
-    $("saveStatus").textContent = "Saved file";
+    $("editorName").value = file.name || "";
+    $("editorCode").value = file.code || "";
     $("editorLanguage").textContent = "Choose a language when you run";
+    $("saveStatus").textContent = "Saved";
     $("runOutput").hidden = true;
 
     showPage("filePage");
-    closeSidebar();
-  } catch (e) {
-    notify(e.message);
+  } catch (error) {
+    notify(error.message);
   }
 }
 
-async function saveCurrent() {
-  if (!currentFile) {
-    throw new Error("No file is open.");
-  }
-
-  await api("/api/file/" + currentFile, "PUT", {
-    name: $("editorName").value,
-    code: $("editorCode").value
-  });
-
-  $("saveStatus").textContent = "Saved";
-  await refresh();
-}
-
-async function deleteFile(id) {
-  if (!confirm("Are you sure you want to delete this file?")) return;
-
-  try {
-    await api("/api/file/" + id, "DELETE");
-
-    if (currentFile === id) {
-      currentFile = null;
-      goDashboard();
-    }
-
-    await refresh();
-    notify("File deleted.");
-  } catch (e) {
-    notify(e.message);
-  }
-}
-
-function chooseRunLanguage(type, id) {
-  const modal = $("languageModal");
-
-  if (!modal) {
-    return notify("Language selector is missing.");
-  }
-
-  if (type === "file" && !currentFile) {
-    return notify("Open a file before running.");
-  }
-
-  if (type === "folder") {
-    const folderFiles = files.filter(x => x.folder_id === id);
-
-    if (!folderFiles.length) {
-      return notify("Add a file before running this folder.");
-    }
-
-    $("mainFileChoice").innerHTML = `
-      <p>Choose the main file to start the folder project.</p>
-      <select id="mainFileSelect">
-        ${folderFiles.map(f => `
-          <option value="${f.id}">${escapeHTML(f.name)}</option>
-        `).join("")}
-      </select>`;
-  } else {
-    $("mainFileChoice").innerHTML = "";
-  }
-
-  runTarget = { type, id };
-  modal.hidden = false;
-}
-
-async function runSelected(language) {
-  if (!runTarget) {
-    closeLanguageModal();
-    return;
-  }
-
-  const target = { ...runTarget };
-  $("languageModal").hidden = true;
-  $("editorLanguage").textContent =
-    language === "python" ? "Python" : "JavaScript";
-
-  if (target.type === "file") {
-    try {
-      await saveCurrent();
-
-      showOutput("Running your code...", false);
-
-      const result = await api("/api/run", "POST", {
-        language,
-        file_id: target.id
-      });
-
-      displayResult(result);
-    } catch (e) {
-      showOutput(e.message, true);
-    }
-  } else {
-    const select = $("mainFileSelect");
-
-    if (!select) {
-      showOutput("Choose a main file first.", true);
-      return;
-    }
-
-    const mainFileId = Number(select.value);
-
-    showOutput("Running folder files...", false);
-
-    try {
-      const result = await api("/api/run", "POST", {
-        language,
-        folder_id: target.id,
-        main_file_id: mainFileId
-      });
-
-      displayResult(result);
-    } catch (e) {
-      showOutput(e.message, true);
-    }
-  }
-
-  runTarget = null;
-  $("mainFileChoice").innerHTML = "";
-}
-
-function showOutput(message, error) {
-  $("runOutput").hidden = false;
-
-  $("runOutput").innerHTML = `
-    <div class="${error ? "errorTitle" : "successTitle"}">
-      ${error ? "CODA X" : "OUTPUT"}
-    </div>
-    <div>${escapeHTML(message)}</div>`;
-}
-
-function displayResult(result) {
-  $("runOutput").hidden = false;
-
-  const heading = result.success ? "RUN COMPLETED" : "CODE ERROR";
-
-  const explanation = result.success ? "" : `
-    <div class="errorTitle">Explanation</div>
-    <div>${escapeHTML(result.explanation || "Check your code and try again.")}</div>`;
-
-  $("runOutput").innerHTML = `
-    <div class="${result.success ? "successTitle" : "errorTitle"}">${heading}</div>
-    ${explanation}
-    <div style="margin-top:14px">${escapeHTML(result.output || "(No output)")}</div>`;
-}
-
-// Initial setup: never show the language selector automatically.
-$("languageModal").hidden = true;
-$("mainFileChoice").innerHTML = "";
-
-$("menuBtn").onclick = toggleSidebar;
-$("shade").onclick = closeSidebar;
-$("dashboardNav").onclick = goDashboard;
-$("createFolderBtn").onclick = showFolderForm;
-$("createFileBtn").onclick = showRootFileForm;
-$("backDashboard").onclick = goDashboard;
-
-$("backFromFile").onclick = () => {
-  if (currentFolder !== null) {
-    openFolder(currentFolder);
-  } else {
-    goDashboard();
-  }
-};
-
-$("addFileBtn").onclick = showFolderFileForm;
-
-$("saveBtn").onclick = async () => {
-  try {
-    await saveCurrent();
-    notify("File saved.");
-  } catch (e) {
-    notify(e.message);
-  }
-};
-
-$("runBtn").onclick = () => {
+async function saveCurrentFile() {
   if (!currentFile) {
     return notify("Save the file first.");
   }
 
-  chooseRunLanguage("file", currentFile);
+  const name = $("editorName").value.trim();
+  const code = $("editorCode").value;
+
+  if (!name) return notify("Enter a file name.");
+
+  try {
+    await api(`/api/file/${currentFile}`, {
+      method: "PUT",
+      body: JSON.stringify({ name, code })
+    });
+
+    $("saveStatus").textContent = "Saved";
+    await refresh();
+    notify("Changes saved.");
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+async function deleteFile(id) {
+  if (!confirm("Delete this file?")) return;
+
+  try {
+    await api(`/api/file/${id}`, { method: "DELETE" });
+    await refresh();
+
+    if (currentFolder) {
+      await openFolder(currentFolder);
+    }
+
+    notify("File deleted.");
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+async function runSelected(language) {
+  if (!runTarget) return;
+
+  const target = { ...runTarget };
+  closeLanguageModal();
+
+  try {
+    let result;
+
+    if (target.type === "file") {
+      await saveCurrentFile();
+
+      result = await api("/api/run", {
+        method: "POST",
+        body: JSON.stringify({
+          file_id: target.id,
+          language
+        })
+      });
+
+      displayOutput(result);
+    } else {
+      const folderFiles = files.filter(file =>
+        String(file.folder_id) === String(target.id)
+      );
+
+      result = await api("/api/run", {
+        method: "POST",
+        body: JSON.stringify({
+          folder_id: target.id,
+          language,
+          files: folderFiles
+        })
+      });
+
+      displayOutput(result);
+    }
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+function displayOutput(result) {
+  const output = $("runOutput");
+  output.hidden = false;
+
+  const text = result.output || result.error || result.message ||
+    "Execution finished without output.";
+
+  output.textContent = text;
+
+  if (result.exit_code !== undefined && result.exit_code !== 0) {
+    output.textContent += `\n\nExit code: ${result.exit_code}`;
+  }
+}
+
+$("menuBtn").onclick = () => {
+  $("sidebar").classList.toggle("open");
+  $("shade").classList.toggle("show");
+};
+
+$("shade").onclick = () => {
+  $("sidebar").classList.remove("open");
+  $("shade").classList.remove("show");
+};
+
+$("dashboardNav").onclick = () => showPage("dashboard");
+$("createFolderBtn").onclick = createFolderForm;
+$("createFileBtn").onclick = () => createFileForm();
+$("addFileBtn").onclick = () => createFileForm(currentFolder);
+$("backDashboard").onclick = () => showPage("dashboard");
+$("backFromFile").onclick = () => {
+  if (currentFolder) {
+    openFolder(currentFolder);
+  } else {
+    showPage("dashboard");
+  }
+};
+
+$("saveBtn").onclick = saveCurrentFile;
+
+$("runBtn").onclick = () => {
+  if (!currentFile) return notify("Save the file first.");
+  openLanguageModal("file", currentFile);
 };
 
 $("closeLanguage").onclick = closeLanguageModal;
+$("cancelLanguage").onclick = closeLanguageModal;
 
-// Clicking outside the language modal closes it.
 $("languageModal").addEventListener("click", event => {
   if (event.target === $("languageModal")) {
     closeLanguageModal();
@@ -479,13 +418,8 @@ document.querySelectorAll("[data-language]").forEach(button => {
   button.onclick = () => runSelected(button.dataset.language);
 });
 
-document.addEventListener("click", event => {
-  if (!event.target.closest(".fileMenu")) {
-    document.querySelectorAll(".fileOptions").forEach(x => {
-      x.hidden = true;
-    });
-  }
-});
-
+// Always start on Dashboard with the language selector closed.
+$("languageModal").hidden = true;
 showPage("dashboard");
-refresh().catch(e => notify(e.message));
+
+refresh().catch(error => notify(error.message));
