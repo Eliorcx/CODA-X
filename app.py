@@ -10,8 +10,16 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 
 DB = os.environ.get("DATABASE_PATH", "coda_x.db")
-PISTON_URL = os.environ.get("PISTON_URL", "").rstrip("/")
+ONLINECOMPILER_URL = "https://api.onlinecompiler.io/api/run-code-sync/"
 MAX_CODE = 100000
+MAX_HELPER_FILES = 20
+MAX_HELPER_SIZE = 1000000
+
+COMPILERS = {
+    "python": ("python-3.14", ".py"),
+    "javascript": ("nodejs-24", ".js")
+}
+
 
 def connect():
     db = sqlite3.connect(DB)
@@ -19,14 +27,17 @@ def connect():
     db.execute("PRAGMA foreign_keys=ON")
     return db
 
+
 def setup():
     Path(DB).parent.mkdir(parents=True, exist_ok=True)
+
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS folders(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE
         );
+
         CREATE TABLE IF NOT EXISTS files(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -35,103 +46,178 @@ def setup():
         );
         """)
 
+
 def clean_name(name):
     name = Path(str(name or "").strip()).name
+
     if not name or name in (".", "..") or len(name) > 100:
         raise ValueError("Enter a valid name.")
+
     return name
+
 
 def error_json(message, status=400):
     return jsonify(success=False, error=message), status
 
+
 def explain_error(message):
     message = str(message or "").strip()
+
     if not message:
         return "The program did not produce an error message."
 
-    patterns = [
-        (r"SyntaxError:.*invalid syntax", "There is a syntax mistake. Check the punctuation, brackets and spelling on the line mentioned."),
-        (r"IndentationError:.*expected an indented block", "This line needs spaces at the beginning because it belongs inside a function, loop or condition."),
-        (r"IndentationError:.*unexpected indent", "This line has extra spaces at the beginning. Check that its indentation matches the surrounding code."),
-        (r"IndentationError", "The spaces at the beginning of this line do not match the required code structure."),
-        (r"NameError: name '([^']+)' is not defined", r"The name '\1' is being used before it has been defined. Check its spelling or create it first."),
-        (r"ModuleNotFoundError: No module named '([^']+)'", r"The Python module '\1' is not installed in this runner."),
-        (r"TypeError:", "The program is using a value in a way that does not match its type. Check the values passed to this operation."),
-        (r"IndexError:", "The code is trying to access a list position that does not exist."),
-        (r"KeyError:", "The requested key does not exist in this dictionary."),
-        (r"ZeroDivisionError:", "The code is trying to divide a number by zero."),
-        (r"ReferenceError:", "JavaScript is trying to use a variable that is not available."),
-        (r"TypeError:", "JavaScript is using a value in an invalid way. Check the value and the operation."),
-        (r"SyntaxError:", "There is a JavaScript syntax mistake. Check brackets, quotes and punctuation."),
+    explanations = [
+        (r"IndentationError:.*expected an indented block",
+         "This line needs spaces at the beginning because it belongs inside a function, loop or condition."),
+
+        (r"IndentationError:.*unexpected indent",
+         "This line has extra spaces at the beginning. Check its indentation."),
+
+        (r"IndentationError",
+         "The spaces at the beginning of this line do not match the required code structure."),
+
+        (r"SyntaxError",
+         "There is a syntax mistake. Check brackets, quotes, spelling and punctuation."),
+
+        (r"NameError: name '([^']+)' is not defined",
+         "The name is being used before it has been defined. Check its spelling."),
+
+        (r"ModuleNotFoundError: No module named '([^']+)'",
+         "A required Python module is not available in this runner."),
+
+        (r"ZeroDivisionError",
+         "The program is trying to divide a number by zero."),
+
+        (r"IndexError",
+         "The program is trying to access a list position that does not exist."),
+
+        (r"KeyError",
+         "The requested dictionary key does not exist."),
+
+        (r"TypeError",
+         "The program is using a value in an invalid way. Check its type."),
+
+        (r"ReferenceError",
+         "JavaScript is trying to use a variable that is not available."),
+
+        (r"RangeError",
+         "JavaScript encountered a value outside the allowed range.")
     ]
 
-    for pattern, explanation in patterns:
+    for pattern, explanation in explanations:
         if re.search(pattern, message, re.I):
-            explanation = re.sub(pattern, explanation, message, flags=re.I)
-            return explanation + "\n\nTechnical detail: " + message[:1500]
+            line = re.search(r"line (\d+)", message, re.I)
+            if line:
+                explanation += f" Check line {line.group(1)}."
+            return explanation + "\n\nTechnical detail:\n" + message[:1500]
 
-    return "CODA X found a problem. Read the technical detail below to locate the line and cause.\n\n" + message[:1500]
+    return (
+        "CODA X found a problem. Check the technical detail below "
+        "for the error and line number.\n\n" + message[:1500]
+    )
+
 
 @app.route("/")
 def home():
     return render_template("index.html")
 
+
 @app.route("/api/data")
 def get_data():
     with connect() as db:
-        folders = [dict(x) for x in db.execute(
-            "SELECT * FROM folders ORDER BY id")]
-        files = [dict(x) for x in db.execute(
-            "SELECT * FROM files ORDER BY id")]
+        folders = [
+            dict(x) for x in db.execute(
+                "SELECT * FROM folders ORDER BY id"
+            )
+        ]
+
+        files = [
+            dict(x) for x in db.execute(
+                "SELECT * FROM files ORDER BY id"
+            )
+        ]
+
     return jsonify(folders=folders, files=files)
+
 
 @app.route("/api/folder", methods=["POST"])
 def create_folder():
+    data = request.get_json(silent=True) or {}
+
     try:
-        name = clean_name(request.json.get("name"))
+        name = clean_name(data.get("name"))
+
         with connect() as db:
-            db.execute("INSERT INTO folders(name) VALUES(?)", (name,))
+            db.execute(
+                "INSERT INTO folders(name) VALUES(?)",
+                (name,)
+            )
+
         return jsonify(success=True)
+
     except ValueError as e:
         return error_json(str(e))
+
     except sqlite3.IntegrityError:
         return error_json("A folder with that name already exists.")
+
 
 @app.route("/api/folder/<int:folder_id>", methods=["DELETE"])
 def remove_folder(folder_id):
     with connect() as db:
-        db.execute("DELETE FROM folders WHERE id=?", (folder_id,))
+        db.execute(
+            "DELETE FROM folders WHERE id=?",
+            (folder_id,)
+        )
+
     return jsonify(success=True)
+
 
 @app.route("/api/file", methods=["POST"])
 def create_file():
     data = request.get_json(silent=True) or {}
+
     try:
         name = clean_name(data.get("name"))
         code = str(data.get("code", ""))
         folder_id = data.get("folder_id")
+
         if len(code) > MAX_CODE:
             return error_json("This file is too large.")
+
         with connect() as db:
             if folder_id is not None:
                 exists = db.execute(
-                    "SELECT id FROM folders WHERE id=?", (folder_id,)
+                    "SELECT id FROM folders WHERE id=?",
+                    (folder_id,)
                 ).fetchone()
+
                 if not exists:
-                    return error_json("That folder could not be found.", 404)
+                    return error_json(
+                        "That folder could not be found.",
+                        404
+                    )
+
             cur = db.execute(
                 "INSERT INTO files(name,code,folder_id) VALUES(?,?,?)",
                 (name, code, folder_id)
             )
-            return jsonify(success=True, id=cur.lastrowid)
+
+            return jsonify(
+                success=True,
+                id=cur.lastrowid
+            )
+
     except ValueError as e:
         return error_json(str(e))
+
 
 @app.route("/api/file/<int:file_id>", methods=["GET", "PUT", "DELETE"])
 def manage_file(file_id):
     with connect() as db:
         item = db.execute(
-            "SELECT * FROM files WHERE id=?", (file_id,)
+            "SELECT * FROM files WHERE id=?",
+            (file_id,)
         ).fetchone()
 
         if not item:
@@ -142,120 +228,225 @@ def manage_file(file_id):
 
         if request.method == "PUT":
             data = request.get_json(silent=True) or {}
+
             try:
-                name = clean_name(data.get("name", item["name"]))
+                name = clean_name(
+                    data.get("name", item["name"])
+                )
             except ValueError as e:
                 return error_json(str(e))
+
             code = str(data.get("code", ""))
+
             if len(code) > MAX_CODE:
                 return error_json("This file is too large.")
+
             db.execute(
                 "UPDATE files SET name=?,code=? WHERE id=?",
                 (name, code, file_id)
             )
+
             return jsonify(success=True)
 
-        db.execute("DELETE FROM files WHERE id=?", (file_id,))
+        db.execute(
+            "DELETE FROM files WHERE id=?",
+            (file_id,)
+        )
+
         return jsonify(success=True)
+
 
 @app.route("/api/run", methods=["POST"])
 def run_code():
-    if not PISTON_URL:
+    api_key = os.environ.get("ONLINECOMPILER_API_KEY", "").strip()
+
+    if not api_key:
         return error_json(
-            "The secure Python and JavaScript execution service has not been connected yet.",
+            "The OnlineCompiler API key has not been configured.",
             503
         )
 
     data = request.get_json(silent=True) or {}
+
     language = data.get("language")
     file_id = data.get("file_id")
     folder_id = data.get("folder_id")
 
-    if language not in ("python", "javascript"):
+    if language not in COMPILERS:
         return error_json("Choose Python or JavaScript.")
+
+    compiler, extension = COMPILERS[language]
 
     with connect() as db:
         if file_id:
             rows = db.execute(
-                "SELECT * FROM files WHERE id=?", (file_id,)
+                "SELECT * FROM files WHERE id=?",
+                (file_id,)
             ).fetchall()
+
         elif folder_id:
             rows = db.execute(
                 "SELECT * FROM files WHERE folder_id=? ORDER BY id",
                 (folder_id,)
             ).fetchall()
+
         else:
             return error_json("Choose a file or folder.")
 
     if not rows:
         return error_json("There are no files to run.")
 
-    extension = ".py" if language == "python" else ".js"
-    rows = [x for x in rows if Path(x["name"]).suffix.lower() == extension]
+    rows = [
+        x for x in rows
+        if Path(x["name"]).suffix.lower() == extension
+    ]
 
     if not rows:
-        return error_json("No files for the selected language were found.")
+        return error_json(
+            "No files for the selected language were found."
+        )
 
     main_id = data.get("main_file_id")
-    main = next((x for x in rows if x["id"] == main_id), rows[0])
-    ordered = [main] + [x for x in rows if x["id"] != main["id"]]
-
-    files = [{
-        "name": clean_name(x["name"]),
-        "content": x["code"]
-    } for x in ordered]
 
     try:
-        runtime_list = requests.get(
-            PISTON_URL + "/api/v2/runtimes", timeout=15
-        )
-        runtime_list.raise_for_status()
-        runtimes = runtime_list.json()
+        main_id = int(main_id) if main_id is not None else None
+    except (ValueError, TypeError):
+        main_id = None
 
-        runtime_name = "python" if language == "python" else "javascript"
-        runtime = next(
-            (x for x in runtimes if x.get("language") == runtime_name),
-            None
-        )
-        if not runtime:
-            return error_json("The selected language is not installed in the runner.", 503)
+    main = next(
+        (x for x in rows if x["id"] == main_id),
+        rows[0]
+    )
 
-        result = requests.post(
-            PISTON_URL + "/api/v2/execute",
-            json={
-                "language": runtime_name,
-                "version": runtime["version"],
-                "files": files,
-                "stdin": "",
-                "compile_timeout": 10000,
-                "run_timeout": 3000
+    helpers = [
+        x for x in rows
+        if x["id"] != main["id"]
+    ]
+
+    if len(helpers) > MAX_HELPER_FILES:
+        return error_json(
+            "This folder has too many helper files. "
+            "The runner supports up to 20 helper files per run."
+        )
+
+    main_code = main["code"]
+
+    if len(main_code) > MAX_CODE:
+        return error_json("The main file is too large.")
+
+    helper_files = []
+    total_size = 0
+
+    try:
+        for item in helpers:
+            name = clean_name(item["name"])
+            content = item["code"]
+
+            total_size += len(content.encode("utf-8"))
+
+            if total_size > MAX_HELPER_SIZE:
+                return error_json(
+                    "The helper files are too large. "
+                    "The total limit is 1 MB."
+                )
+
+            helper_files.append({
+                "name": name,
+                "content": content
+            })
+
+        response = requests.post(
+            ONLINECOMPILER_URL,
+            headers={
+                "Authorization": api_key,
+                "Content-Type": "application/json"
             },
-            timeout=25
+            json={
+                "compiler": compiler,
+                "code": main_code,
+                "files": helper_files,
+                "input": "",
+                "time_limit": 30
+            },
+            timeout=45
         )
-        result.raise_for_status()
-        result = result.json()
 
-        run = result.get("run", {})
-        output = run.get("output") or run.get("stderr") or run.get("stdout") or ""
-        success = run.get("code") == 0 and not run.get("signal")
+        if response.status_code == 401:
+            return error_json(
+                "OnlineCompiler rejected the API key. "
+                "Check your Render environment variable.",
+                502
+            )
+
+        if response.status_code == 429:
+            return error_json(
+                "The execution limit has been reached. "
+                "Please try again later.",
+                429
+            )
+
+        if not response.ok:
+            try:
+                detail = response.json().get("error", "")
+            except ValueError:
+                detail = ""
+
+            return error_json(
+                "OnlineCompiler could not run this request. "
+                + str(detail)[:500],
+                502
+            )
+
+        result = response.json()
+
+        output = str(result.get("output") or "")
+        stderr = str(result.get("error") or "")
+        exit_code = result.get("exit_code")
+
+        success = (
+            result.get("status") == "success"
+            and exit_code == 0
+        )
 
         return jsonify(
             success=success,
-            output=output[:12000],
-            explanation="" if success else explain_error(output),
-            exit_code=run.get("code")
+            output=output if success else (
+                output + ("\n" if output and stderr else "") + stderr
+            )[:12000],
+            explanation="" if success else explain_error(
+                stderr or output
+            ),
+            exit_code=exit_code,
+            time=result.get("time"),
+            memory=result.get("memory")
+        )
+
+    except requests.Timeout:
+        return error_json(
+            "The code runner took too long to respond. Try again.",
+            504
         )
 
     except requests.RequestException:
         return error_json(
-            "CODA X could not contact the execution service. Check its address and availability.",
+            "CODA X could not contact OnlineCompiler. "
+            "Check your internet connection and try again.",
             502
         )
+
     except Exception:
         app.logger.exception("Execution error")
-        return error_json("An unexpected execution-service error occurred.", 500)
+        return error_json(
+            "An unexpected execution-service error occurred.",
+            500
+        )
+
 
 setup()
 
+
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 10000))
+    )
