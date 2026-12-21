@@ -1,0 +1,45 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CODA X</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+<button id="menuBtn">☰</button>
+<strong>CODA X</strong>
+</header>
+
+<aside id="sidebar" class="sidebar">
+<div id="navigation">
+<button class="nav" onclick="dashboard()">⌂ Dashboard</button>
+<div id="folderNav"></div>
+<div id="fileNav"></div>
+</div>
+</aside>
+
+<main id="main">
+<section id="dashboard">
+<h1>What would you like to create?</h1>
+<div class="actions">
+<button onclick="showFolderForm()">＋ Create Folder</button>
+<button onclick="showFileForm()">＋ Create File</button>
+</div>
+<div id="createArea"></div>
+</section>
+
+<section id="workspace" hidden>
+<button onclick="dashboard()">← Back</button>
+<h2 id="workspaceTitle"></h2>
+<button id="addFileBtn" onclick="showFileForm()">＋ Add File</button>
+<div id="fileList"></div>
+<div id="editorArea"></div>
+</section>
+</main>
+
+<script src="/static/script.js"></script>
+</body>
+</html>
