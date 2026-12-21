@@ -1,7 +1,8 @@
 
 *{box-sizing:border-box}
 :root{color-scheme:dark}
-body{margin:0;background:#000;color:#f5f5f5;font-family:Arial, sans-serif}
+[hidden]{display:none!important}
+body{margin:0;background:#000;color:#f5f5f5;font-family:Arial,sans-serif}
 button,input,textarea{font:inherit}
 button{color:#fff;background:#101010;border:1px solid #292929;border-radius:8px;padding:12px 16px;cursor:pointer}
 button:hover{background:#1b1b1b;border-color:#555}
@@ -60,6 +61,7 @@ textarea{min-height:260px;resize:vertical;font-family:monospace;font-size:14px;l
 .output .errorTitle{color:#ff7777;font-family:Arial,sans-serif;font-weight:bold;margin-bottom:9px}
 .output .successTitle{color:#ddd;font-family:Arial,sans-serif;font-weight:bold;margin-bottom:9px}
 .modal{position:fixed;inset:0;background:#000d;z-index:20;display:grid;place-items:center;padding:20px}
+.modal[hidden]{display:none!important}
 .modalCard{width:min(440px,100%);background:#090909;border:1px solid #333;border-radius:13px;padding:25px;position:relative}
 .modalClose{position:absolute;right:15px;top:12px;border:0;background:transparent;font-size:25px}
 .languageChoices{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:22px 0}
@@ -72,9 +74,9 @@ textarea{min-height:260px;resize:vertical;font-family:monospace;font-size:14px;l
 #toast.show{opacity:1;transform:translate(-50%,0)}
 .empty{border:1px dashed #333;border-radius:9px;padding:25px;text-align:center;color:#777;margin-top:15px}
 @media(max-width:600px){
- main{padding:25px 16px 60px}
- .createGrid{grid-template-columns:1fr}
- .pageTop{align-items:flex-start;flex-direction:column}
- .headerRight{font-size:8px}
- #sidebar{width:min(285px,85vw)}
+main{padding:25px 16px 60px}
+.createGrid{grid-template-columns:1fr}
+.pageTop{align-items:flex-start;flex-direction:column}
+.headerRight{font-size:8px}
+#sidebar{width:min(285px,85vw)}
 }
